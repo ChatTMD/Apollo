@@ -1,4 +1,4 @@
-//! The worker owns all physical handles. Queued writes use monitor identities, never enumeration order.
+//! 后台线程管理显示器句柄，按设备标识读写亮度，避免多屏顺序改变时调错设备。
 use crate::{motion::Motion, rates::Rates, settings, Screen};
 use std::{
     collections::HashMap,
