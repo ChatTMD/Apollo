@@ -1,9 +1,12 @@
 /target/
 /dist/
 /vendor/
-/.vscode/*
-!/.vscode/launch.json
-!/.vscode/tasks.json
+/.vscode/
+/.cargo/config.toml
+*.cmd
+*.ps1
+*.bat
+/publish/
 /.idea/
 *.md
 !/README.md

@@ -1,3 +1,0 @@
-[target.x86_64-pc-windows-msvc]
-# The local MSVC subset can ship static CRT libraries without their PDBs.
-rustflags = ["-Ctarget-feature=+crt-static", "-Clink-arg=/IGNORE:4099"]
