@@ -1,3 +1,4 @@
+//! 管理系统托盘图标、弹窗定位和窗口消息循环。
 use super::*;
 use windows_sys::Win32::{Graphics::GdiPlus as gd, System::Threading::CreateMutexW};
 
