@@ -1,3 +1,4 @@
+//! 在当前用户的注册表中管理开机启动、主题和各显示器的亮度记录。
 use std::{os::windows::ffi::OsStrExt, ptr::null_mut};
 use windows_sys::{
     core::{w, PCWSTR},
