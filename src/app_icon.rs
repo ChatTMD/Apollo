@@ -1,5 +1,5 @@
-//! Rebuild the app artwork with `cargo test export_app_icon -- --ignored`.
-//! Set BARROX_ICON_DIR to a staging directory to preview the files first.
+//! 用 `cargo test export_app_icon -- --ignored` 生成 PNG 和多尺寸 ICO。
+//! 可用 BARROX_ICON_DIR 指定预览输出目录。
 use std::{fs, os::windows::ffi::OsStrExt, path::Path, ptr::null_mut};
 use windows_sys::{core::GUID, Win32::Graphics::GdiPlus as gd};
 
