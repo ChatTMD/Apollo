@@ -8,7 +8,7 @@
   <a href="https://github.com/ChatTMD/Barrox/releases/download/v0.1.0/Barrox-v0.1.0-win-x64.zip"><img src="assets/download.svg" alt="下载正式版本 v0.1.0（Windows x64 ZIP）" width="128" height="20"></a>
 </p>
 
-<p align="center">在 Windows 系统托盘里调节显示器亮度和刷新率。</p>
+<p align="center">解压后运行 Barrox.exe，点击托盘里的太阳图标调节亮度和刷新率。</p>
 
 <p align="center">
   <img src="assets/brightness.png" width="224" alt="深色主题下的亮度预设、滑块与加减按钮">
