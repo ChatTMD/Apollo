@@ -1,5 +1,7 @@
 [package]
 name = "barrox"
+description = "Windows 系统托盘亮度与刷新率调节工具"
+repository = "https://github.com/ChatTMD/Barrox"
 version = "0.1.0"
 edition = "2021"
 publish = false
