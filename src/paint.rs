@@ -22,6 +22,7 @@ struct Palette {
     caption: u32,
     accent: u32,
     warning: u32,
+    exit: u32,
     overlay: u32,
     switch_off: u32,
     selection: u32,
@@ -35,6 +36,7 @@ impl Palette {
         caption: 0xffeeeeee,
         accent: 0xff2681dc,
         warning: 0xffffaaa1,
+        exit: 0xffff7070,
         overlay: 0xffffff,
         switch_off: 0xff575757,
         selection: 0xff414141,
@@ -47,6 +49,7 @@ impl Palette {
         caption: 0xff323232,
         accent: 0xff0067c0,
         warning: 0xffb42318,
+        exit: 0xffc4272d,
         overlay: 0,
         switch_off: 0xff818181,
         selection: 0xffffffff,
@@ -70,9 +73,18 @@ impl Palette {
             caption: mix_color(a.caption, b.caption, ink),
             accent: mix_color(a.accent, b.accent, t),
             warning: mix_color(a.warning, b.warning, ink),
+            exit: mix_color(a.exit, b.exit, ink),
             overlay: mix_color(a.overlay, b.overlay, t),
             switch_off: mix_color(a.switch_off, b.switch_off, t),
             selection: mix_color(a.selection, b.selection, t),
+        }
+    }
+
+    fn menu_ink(self, row: usize) -> u32 {
+        if row == 6 {
+            self.exit
+        } else {
+            self.text
         }
     }
 
@@ -466,8 +478,8 @@ impl Surface {
             self.palette.wash(alpha as u32),
         );
         let mut pen = null_mut();
-        let color = if hit == Hit::MenuItem(5) {
-            self.palette.accent
+        let color = if let Hit::MenuItem(row) = hit {
+            self.palette.menu_ink(row)
         } else if step || fade > 0.1 {
             self.palette.text
         } else {
@@ -664,7 +676,7 @@ impl Surface {
                 if error {
                     self.palette.warning
                 } else {
-                    self.palette.text
+                    self.palette.menu_ink(i)
                 },
                 gd::StringAlignmentNear,
             );
