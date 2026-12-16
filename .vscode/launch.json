@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Barrox · 运行开发预览",
+      "type": "node-terminal",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "command": "pwsh.exe -NoProfile -ExecutionPolicy Bypass -File ./Publish-Barrox.ps1 -Preview",
+      "postDebugTask": "Barrox · 停止开发预览"
+    }
+  ]
+}

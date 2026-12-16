@@ -1,2 +1,20 @@
-# Barrox
-显示器亮度调节
+<p align="center">
+  <img src="assets/Barrox.png" width="72" alt="Barrox 图标">
+</p>
+
+<h1 align="center">Barrox</h1>
+
+<p align="center">在 Windows 系统托盘里调节显示器亮度和刷新率。</p>
+
+<p align="center">
+  <img src="assets/brightness.png" width="224" alt="深色主题下的亮度预设、滑块与加减按钮">
+  <img src="assets/refresh-rate.png" width="224" alt="浅色主题下的刷新率列表">
+</p>
+
+- **调节亮度**　点击托盘图标，选择亮度预设，或用滑块和滚轮微调每台显示器。
+- **切换刷新率**　点击刷新率选择新值，15 秒内未确认会自动还原。
+- **设置偏好**　右键托盘图标，设置开机启动或切换主题。
+
+[查看发行版](https://github.com/ChatTMD/Barrox/releases) · Windows 10 / 11 x64 · Rust
+
+外接显示器需支持并开启 DDC/CI 才能调节亮度。

@@ -1,0 +1,15 @@
+/target/
+/dist/
+/vendor/
+/.vscode/*
+!/.vscode/launch.json
+!/.vscode/tasks.json
+/.idea/
+*.md
+!/README.md
+*.env
+.env.*
+*.log
+*.pfx
+*.key
+*.pem
