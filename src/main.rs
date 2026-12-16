@@ -1,3 +1,4 @@
+//! Barrox 程序入口，处理面板交互、亮度调节和刷新率切换。
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 #[cfg(test)]
 mod app_icon;
