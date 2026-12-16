@@ -1,4 +1,4 @@
-//! One vector sun for the brightness menu and the monochrome tray icon.
+//! 托盘和亮度菜单共用的太阳图标。
 use std::ptr::null_mut;
 use windows_sys::Win32::Graphics::GdiPlus as gd;
 
