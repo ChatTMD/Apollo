@@ -1,5 +1,4 @@
-//! Transparent premultiplied surface. All geometry uses the same floating-point
-//! coordinate space, including the panel silhouette and its soft shadow.
+//! 在透明画布上绘制面板和菜单，控件与阴影共用同一套浮点坐标。
 use super::*;
 use windows_sys::Win32::Graphics::GdiPlus as gd;
 
