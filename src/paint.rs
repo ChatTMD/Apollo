@@ -514,6 +514,11 @@ impl Surface {
                 line(0., -8., 0., -1.);
             }
             Hit::MenuItem(5) => {
+                gd::GdipDrawArc(self.g, pen, x - 6.5, y - 6.5, 13., 13., -32., 275.);
+                line(5.5, -7.5, 5.5, -3.);
+                line(5.5, -3., 1., -3.);
+            }
+            Hit::MenuItem(6) => {
                 line(-1., -6., -6., -6.);
                 line(-6., -6., -6., 6.);
                 line(-6., 6., -1., 6.);
@@ -631,7 +636,8 @@ impl Surface {
         for (i, y, text) in [
             (0, 41., "调节亮度"),
             (1, 81., "开机启动"),
-            (5, 161., "退出 Barrox"),
+            (5, 161., p.updater.label()),
+            (6, 201., "退出 Apollo"),
         ] {
             let hit = Hit::MenuItem(i);
             self.row_highlight(p, i, hit, y, 36.);
@@ -641,7 +647,7 @@ impl Surface {
                 if error { p.notice } else { text },
                 57.,
                 y,
-                if error { 146. } else { 103. },
+                if error || i == 5 { 146. } else { 103. },
                 if error { 12. } else { 14. },
                 false,
                 if error {
@@ -958,7 +964,7 @@ impl Surface {
             .map(|s| s.name.trim())
             .filter(|s| !s.is_empty())
             .unwrap_or(if screen.is_none() && p.loading {
-                "Barrox"
+                "Apollo"
             } else {
                 "显示器"
             });

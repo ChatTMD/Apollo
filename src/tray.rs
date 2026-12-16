@@ -6,6 +6,7 @@ pub(super) unsafe fn run() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     let preview = cfg!(debug_assertions)
         && std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--preview"));
+    update::cleanup();
     let lock = if preview {
         // The launcher holds a workspace-specific event for the entire F5 session.
         use windows_sys::Win32::System::Threading::{OpenEventW, SYNCHRONIZATION_SYNCHRONIZE};
@@ -15,7 +16,7 @@ pub(super) unsafe fn run() {
         else {
             return;
         };
-        if !name.starts_with("Local\\Barrox.Preview.") {
+        if !name.starts_with("Local\\Apollo.Preview.") {
             return;
         }
         let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
@@ -24,7 +25,7 @@ pub(super) unsafe fn run() {
         CreateMutexW(
             null(),
             0,
-            w!("Local\\Barrox.6bb19325-a183-46a0-897f-991aa1bb7a84"),
+            w!("Local\\Apollo.6bb19325-a183-46a0-897f-991aa1bb7a84"),
         )
     };
     if lock.is_null() {
@@ -44,7 +45,7 @@ pub(super) unsafe fn run() {
         MessageBoxW(
             null_mut(),
             w!("无法初始化亮度托盘，请检查 Windows 任务栏是否可用"),
-            w!("Barrox"),
+            w!("Apollo"),
             MB_ICONERROR,
         );
     }
@@ -56,11 +57,11 @@ pub(super) unsafe fn run() {
 
 unsafe fn message_loop(stop_event: Option<HANDLE>) -> bool {
     let instance = GetModuleHandleW(null());
-    let class = w!("Barrox.BrightnessPanel");
+    let class = w!("Apollo.BrightnessPanel");
     let wc = WNDCLASSW {
         lpfnWndProc: Some(wnd_proc),
         hInstance: instance,
-        // RT_GROUP_ICON 1 is embedded from assets/Barrox.ico by build.rs.
+        // RT_GROUP_ICON 1 is embedded from assets/Apollo.ico by build.rs.
         hIcon: LoadIconW(instance, 1usize as *const u16),
         lpszClassName: class,
         hCursor: LoadCursorW(null_mut(), IDC_ARROW),
@@ -72,7 +73,7 @@ unsafe fn message_loop(stop_event: Option<HANDLE>) -> bool {
     let hwnd = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
         class,
-        w!("Barrox"),
+        w!("Apollo"),
         WS_POPUP,
         0,
         0,
@@ -90,6 +91,7 @@ unsafe fn message_loop(stop_event: Option<HANDLE>) -> bool {
     state(|s| {
         s.window = hwnd;
         s.taskbar = taskbar;
+        s.updater.preview = cfg!(debug_assertions) || stop_event.is_some();
         s.theme = Theme::load();
         s.sync_theme();
     });
@@ -99,6 +101,11 @@ unsafe fn message_loop(stop_event: Option<HANDLE>) -> bool {
     }
     // F5 uses the same tray-only startup as normal and login launches.
     state(Panel::scan);
+    if !cfg!(debug_assertions) && stop_event.is_none() {
+        settings::migrate_startup();
+        state(|s| s.updater.start(hwnd as usize, false));
+        SetTimer(hwnd, AUTO_UPDATE, 6 * 60 * 60 * 1000, None);
+    }
     let mut msg = MSG::default();
     loop {
         if let Some(stop) = stop_event {
@@ -207,7 +214,7 @@ pub(super) unsafe fn register_icon(hwnd: HWND, modify: bool) -> bool {
     for (slot, c) in data
         .szTip
         .iter_mut()
-        .zip("Barrox · 显示器亮度".encode_utf16())
+        .zip("Apollo · 显示器亮度".encode_utf16())
     {
         *slot = c;
     }
@@ -506,7 +513,8 @@ pub(super) unsafe fn activate(hwnd: HWND, hit: Hit) {
                 "主题仅本次生效"
             };
         }),
-        Hit::MenuItem(5) => {
+        Hit::MenuItem(5) => state(|s| s.updater.start(hwnd as usize, true)),
+        Hit::MenuItem(6) => {
             DestroyWindow(hwnd);
         }
         Hit::Rate | Hit::DismissRates => state(|s| {

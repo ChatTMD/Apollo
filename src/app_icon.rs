@@ -1,5 +1,5 @@
 //! 用 `cargo test export_app_icon -- --ignored` 生成 PNG 和多尺寸 ICO。
-//! 可用 BARROX_ICON_DIR 指定预览输出目录。
+//! 可用 APOLLO_ICON_DIR 指定预览输出目录。
 use std::{fs, os::windows::ffi::OsStrExt, path::Path, ptr::null_mut};
 use windows_sys::{core::GUID, Win32::Graphics::GdiPlus as gd};
 
@@ -90,9 +90,9 @@ unsafe fn write_png(path: &Path, side: u16) {
 #[test]
 #[ignore = "writes PNG and ICO artwork"]
 fn export_app_icon() {
-    let out = std::env::var_os("BARROX_ICON_DIR").unwrap_or_else(|| "assets".into());
+    let out = std::env::var_os("APOLLO_ICON_DIR").unwrap_or_else(|| "assets".into());
     let out = Path::new(&out);
-    let scratch = std::env::temp_dir().join(format!("barrox-icon-{}.png", std::process::id()));
+    let scratch = std::env::temp_dir().join(format!("apollo-icon-{}.png", std::process::id()));
     let mut ico = vec![0, 0, 1, 0, SIZES.len() as u8, 0];
     ico.resize(6 + SIZES.len() * 16, 0);
     unsafe {
@@ -113,8 +113,8 @@ fn export_app_icon() {
             ico.extend(bytes);
         }
         fs::remove_file(scratch).unwrap();
-        write_png(&out.join("Barrox.png"), 512);
+        write_png(&out.join("Apollo.png"), 512);
         gd::GdiplusShutdown(token);
     }
-    fs::write(out.join("Barrox.ico"), ico).unwrap();
+    fs::write(out.join("Apollo.ico"), ico).unwrap();
 }

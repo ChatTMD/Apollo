@@ -1,4 +1,4 @@
-//! 将多尺寸 ICO 转换为 Windows 图标资源，链接到 Barrox.exe。
+//! 将多尺寸 ICO 转换为 Windows 图标资源，链接到 Apollo.exe。
 use std::{env, fs, path::PathBuf};
 
 fn resource(out: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
@@ -17,12 +17,12 @@ fn resource(out: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=assets/Barrox.ico");
+    println!("cargo:rerun-if-changed=assets/Apollo.ico");
     println!("cargo:rerun-if-changed=build.rs");
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         return;
     }
-    let ico = include_bytes!("assets/Barrox.ico");
+    let ico = include_bytes!("assets/Apollo.ico");
     assert_eq!(&ico[..4], &[0, 0, 1, 0]);
     let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
     assert!(count > 0);
@@ -40,7 +40,7 @@ fn main() {
         group.extend(id.to_le_bytes());
     }
     resource(&mut res, 14, 1, &group);
-    let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("Barrox.res");
-    fs::write(&path, res).expect("write Barrox icon resources");
-    println!("cargo:rustc-link-arg-bin=Barrox={}", path.display());
+    let path = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("Apollo.res");
+    fs::write(&path, res).expect("write Apollo icon resources");
+    println!("cargo:rustc-link-arg-bin=Apollo={}", path.display());
 }

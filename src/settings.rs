@@ -6,7 +6,7 @@ use windows_sys::{
 };
 
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const LEVELS: PCWSTR = w!("Software\\Barrox\\Brightness");
+const LEVELS: PCWSTR = w!("Software\\Apollo\\Brightness");
 
 fn command() -> Option<Vec<u16>> {
     let path = std::env::current_exe().ok()?;
@@ -16,14 +16,14 @@ fn command() -> Option<Vec<u16>> {
     (text.len() <= 260).then_some(text)
 }
 
-fn registered() -> Result<Option<Vec<u16>>, ()> {
+fn registered(name: PCWSTR) -> Result<Option<Vec<u16>>, ()> {
     let mut buf = vec![0u16; 512];
     let mut size = (buf.len() * 2) as u32;
     match unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             RUN,
-            w!("Barrox"),
+            name,
             RRF_RT_REG_SZ,
             null_mut(),
             buf.as_mut_ptr().cast(),
@@ -39,25 +39,45 @@ fn registered() -> Result<Option<Vec<u16>>, ()> {
     }
 }
 
+// Only migrate a startup entry produced by the previous release.
+pub fn migrate_startup() {
+    let old = w!("Barrox");
+    if !matches!(registered(w!("Apollo")), Ok(None)) {
+        return;
+    }
+    let Ok(Some(value)) = registered(old) else {
+        return;
+    };
+    let command_line = String::from_utf16_lossy(&value);
+    if !command_line.starts_with('"') || !command_line.ends_with("\\Barrox.exe\" --startup\0") {
+        return;
+    }
+    if matches!(toggle_startup(), Ok(true)) && registered(old).ok().flatten() == Some(value) {
+        unsafe {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, old);
+        }
+    }
+}
+
 pub fn startup_enabled() -> bool {
-    matches!((registered(),command()),(Ok(Some(existing)),Some(expected)) if existing==expected)
+    matches!((registered(w!("Apollo")),command()),(Ok(Some(existing)),Some(expected)) if existing==expected)
 }
 
 pub fn toggle_startup() -> Result<bool, &'static str> {
     let expected = command().ok_or("程序路径过长")?;
-    let result = match registered().map_err(|_| "无法读取启动项")? {
+    let result = match registered(w!("Apollo")).map_err(|_| "无法读取启动项")? {
         None => unsafe {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 RUN,
-                w!("Barrox"),
+                w!("Apollo"),
                 REG_SZ,
                 expected.as_ptr().cast(),
                 (expected.len() * 2) as u32,
             )
         },
         Some(existing) if existing == expected => unsafe {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Barrox"))
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("Apollo"))
         },
         Some(_) => return Err("其他版本已设置自启"),
     };
@@ -73,20 +93,10 @@ pub fn level(path: &str) -> Option<i32> {
         return None;
     }
     let key: Vec<_> = path.encode_utf16().chain([0]).collect();
-    let mut value = 0u32;
-    let mut size = 4;
-    let result = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            LEVELS,
-            key.as_ptr(),
-            RRF_RT_REG_DWORD,
-            null_mut(),
-            (&raw mut value).cast(),
-            &mut size,
-        )
-    };
-    (result == ERROR_SUCCESS && value <= 100).then_some(value as i32)
+    dword(LEVELS, key.as_ptr())
+        .or_else(|| dword(w!("Software\\Barrox\\Brightness"), key.as_ptr()))
+        .filter(|v| *v <= 100)
+        .map(|v| v as i32)
 }
 
 pub fn remember(path: &str, value: i32) -> bool {
@@ -140,7 +150,8 @@ pub fn light_taskbar() -> bool {
 impl Theme {
     pub const OPTIONS: [Self; 3] = [Self::System, Self::Light, Self::Dark];
     pub fn load() -> Self {
-        dword(w!("Software\\Barrox"), w!("Theme"))
+        dword(w!("Software\\Apollo"), w!("Theme"))
+            .or_else(|| dword(w!("Software\\Barrox"), w!("Theme")))
             .and_then(|n| Self::OPTIONS.get(n as usize).copied())
             .unwrap_or_default()
     }
@@ -149,7 +160,7 @@ impl Theme {
         unsafe {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
-                w!("Software\\Barrox"),
+                w!("Software\\Apollo"),
                 w!("Theme"),
                 REG_DWORD,
                 (&raw const value).cast(),

@@ -1,4 +1,4 @@
-//! Barrox 程序入口，处理面板交互、亮度调节和刷新率切换。
+//! Apollo 程序入口，处理面板交互、亮度调节和刷新率切换。
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 #[cfg(test)]
 mod app_icon;
@@ -9,6 +9,7 @@ mod paint;
 mod rates;
 mod settings;
 mod tray;
+mod update;
 use motion::Motion;
 use settings::Theme;
 use tray::*;
@@ -31,6 +32,8 @@ use windows_sys::{
 
 const TRAY: u32 = WM_APP + 1;
 const RESULT: u32 = WM_APP + 2;
+const UPDATE_RESULT: u32 = WM_APP + 3;
+const AUTO_UPDATE: usize = 7;
 const MOUSE_LEAVE: u32 = 0x02a3;
 const WIDTH: i32 = 228;
 const SHADOW_PAD: i32 = 8;
@@ -107,7 +110,7 @@ const BLUR: usize = 3;
 const COUNTDOWN: usize = 4;
 const RESCAN: usize = 5;
 const AUTO_REFRESH: usize = 6;
-const MENU_HEIGHT: i32 = 204;
+const MENU_HEIGHT: i32 = 244;
 // Shared by painting and hit testing. The first label has two extra characters.
 const THEME_EDGES: [i32; 4] = [24, 100, 152, 204];
 const THEME_INSET: i32 = 3;
@@ -165,6 +168,7 @@ struct Panel {
     shown: bool,
     page: Page,
     anchor: POINT,
+    updater: update::Updater,
     startup_switch: Motion,
     dropdown: Motion,
     rate_hover: Motion,
@@ -250,7 +254,7 @@ impl Panel {
 
     fn rows(&self) -> usize {
         match self.page {
-            Page::Menu => 6,
+            Page::Menu => 7,
             Page::Rates => self
                 .screens
                 .get(self.index)
@@ -314,6 +318,7 @@ impl Panel {
                     .position(|pair| (pair[0]..pair[1]).contains(&x))
                     .map_or(Hit::None, |i| Hit::MenuItem(2 + i)),
                 141..=180 => Hit::MenuItem(5),
+                181..=220 => Hit::MenuItem(6),
                 _ => Hit::None,
             };
         }
@@ -740,6 +745,17 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
             });
         }
+        WM_TIMER if wp == AUTO_UPDATE => state(|s| s.updater.start(hwnd as usize, false)),
+        UPDATE_RESULT => {
+            if let Some(bytes) = state(|s| s.updater.finish(wp != 0)) {
+                if update::install(&bytes).is_ok() {
+                    DestroyWindow(hwnd);
+                    return 0;
+                }
+                state(|s| s.updater.failed());
+            }
+            redraw(hwnd);
+        }
         WM_TIMER if wp == RESCAN => {
             if !state(|s| s.loading) {
                 KillTimer(hwnd, RESCAN);
@@ -1072,7 +1088,9 @@ mod tests {
         assert_eq!(p.hit(110, 121), Hit::MenuItem(3));
         assert_eq!(p.hit(165, 121), Hit::MenuItem(4));
         assert_eq!(p.hit(110, 161), Hit::MenuItem(5));
-        assert_eq!(p.hit(110, 182), Hit::None);
+        assert_eq!(p.hit(110, 201), Hit::MenuItem(6));
+        assert_eq!(p.hit(110, 221), Hit::None);
+        assert_eq!(p.hit(110, 182), Hit::MenuItem(6));
         p.page = Page::Main;
         let mut screen = sample("27B30H", 65);
         screen.adjustable = false;
