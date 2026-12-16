@@ -1,3 +1,4 @@
+//! 枚举兼容当前显示模式的刷新率，支持试用、确认和还原。
 use crate::device;
 use std::{
     mem::size_of,
