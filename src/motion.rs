@@ -1,3 +1,4 @@
+//! 计算亮度和界面动画的过渡值，支持动画中途调整目标。
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, Default)]
