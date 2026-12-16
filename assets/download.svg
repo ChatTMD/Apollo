@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="20" viewBox="0 0 128 20" role="img" aria-label="下载正式版本 v0.1.0">
   <title>下载 Barrox v0.1.0 · Windows x64</title>
+  <desc>Windows x64 便携版，解压后运行 Barrox.exe。</desc>
   <defs>
     <linearGradient id="shine" x2="0" y2="1">
       <stop stop-color="#fff" stop-opacity=".13"/>
