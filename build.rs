@@ -1,5 +1,4 @@
-// Convert each PNG in the multi-resolution ICO to an RT_ICON resource and
-// rebuild its directory as RT_GROUP_ICON for the Windows linker.
+//! 将多尺寸 ICO 转换为 Windows 图标资源，链接到 Barrox.exe。
 use std::{env, fs, path::PathBuf};
 
 fn resource(out: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
