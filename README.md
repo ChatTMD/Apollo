@@ -11,8 +11,9 @@
 <p align="center">Apollo 是一款 Windows 托盘工具，可以分别调节多台显示器的亮度和刷新率。</p>
 
 <p align="center">
-  <img src="assets/brightness.png" width="224" alt="深色主题下的亮度预设、滑块与加减按钮">
-  <img src="assets/refresh-rate.png" width="224" alt="浅色主题下的刷新率列表">
+  <img src="assets/brightness.png" width="224" align="middle" alt="深色主题下的亮度预设、滑块与加减按钮">
+  <img src="assets/refresh-rate.png" width="224" align="middle" alt="浅色主题下的刷新率列表">
+  <img src="assets/tray-menu.png" width="224" align="middle" alt="托盘右键菜单，包含调节亮度、开机启动、主题切换、检查更新和退出 Apollo">
 </p>
 
 - **调节亮度**　点击托盘图标，用滑块、滚轮或预设档位调节亮度。
