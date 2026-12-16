@@ -466,7 +466,9 @@ impl Surface {
             self.palette.wash(alpha as u32),
         );
         let mut pen = null_mut();
-        let color = if step || fade > 0.1 {
+        let color = if hit == Hit::MenuItem(5) {
+            self.palette.accent
+        } else if step || fade > 0.1 {
             self.palette.text
         } else {
             self.palette.secondary
@@ -514,9 +516,18 @@ impl Surface {
                 line(0., -8., 0., -1.);
             }
             Hit::MenuItem(5) => {
-                gd::GdipDrawArc(self.g, pen, x - 6.5, y - 6.5, 13., 13., -32., 275.);
-                line(5.5, -7.5, 5.5, -3.);
-                line(5.5, -3., 1., -3.);
+                let radius = 7.7 * scale;
+                gd::GdipDrawEllipse(
+                    self.g,
+                    pen,
+                    x - radius,
+                    y - radius,
+                    radius * 2.,
+                    radius * 2.,
+                );
+                line(0., 3.6, 0., -3.6);
+                line(-3., -0.6, 0., -3.6);
+                line(0., -3.6, 3., -0.6);
             }
             Hit::MenuItem(6) => {
                 line(-1., -6., -6., -6.);
