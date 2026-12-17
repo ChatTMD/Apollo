@@ -81,7 +81,7 @@ impl Palette {
     }
 
     fn menu_ink(self, row: usize) -> u32 {
-        if row == 6 {
+        if row == MENU_EXIT {
             self.exit
         } else {
             self.text
@@ -414,6 +414,12 @@ impl Surface {
         color: u32,
         align: gd::StringAlignment,
     ) {
+        // Lower gamma gives antialiased edges a little more coverage at small
+        // sizes. Use the same setting for measurement and drawing. The caller
+        // restores the graphics state before drawing the next label.
+        if !bold {
+            gd::GdipSetTextContrast(g, 0);
+        }
         let name = if label.is_ascii() {
             w!("Segoe UI")
         } else {
@@ -527,7 +533,7 @@ impl Surface {
                 gd::GdipDrawArc(self.g, pen, x - 6.5, y - 6.5, 13., 13., -50., 280.);
                 line(0., -8., 0., -1.);
             }
-            Hit::MenuItem(5) => {
+            Hit::MenuItem(MENU_UPDATE) => {
                 let radius = 7.7 * scale;
                 gd::GdipDrawEllipse(
                     self.g,
@@ -541,7 +547,7 @@ impl Surface {
                 line(-3., -0.6, 0., -3.6);
                 line(0., -3.6, 3., -0.6);
             }
-            Hit::MenuItem(6) => {
+            Hit::MenuItem(MENU_EXIT) => {
                 line(-1., -6., -6., -6.);
                 line(-6., -6., -6., 6.);
                 line(-6., 6., -1., 6.);
@@ -659,8 +665,8 @@ impl Surface {
         for (i, y, text) in [
             (0, 41., "调节亮度"),
             (1, 81., "开机启动"),
-            (5, 161., p.updater.label()),
-            (6, 201., "退出 Apollo"),
+            (MENU_UPDATE, 229., p.updater.label()),
+            (MENU_EXIT, 269., "退出 Apollo"),
         ] {
             let hit = Hit::MenuItem(i);
             self.row_highlight(p, i, hit, y, 36.);
@@ -670,7 +676,11 @@ impl Surface {
                 if error { p.notice } else { text },
                 57.,
                 y,
-                if error || i == 5 { 146. } else { 103. },
+                if error || i == MENU_UPDATE {
+                    146.
+                } else {
+                    103.
+                },
                 if error { 12. } else { 14. },
                 false,
                 if error {
@@ -684,38 +694,56 @@ impl Surface {
                 self.switch(160., y, &p.startup_switch);
             }
         }
-        const Y: f32 = 121.;
+        self.menu_group(p, &THEMES, &p.theme_selection);
+        icon::draw_tray(self.g, 40., 156., self.tint(self.palette.text));
+        self.text(
+            "托盘图标",
+            57.,
+            156.,
+            146.,
+            14.,
+            false,
+            self.palette.text,
+            gd::StringAlignmentNear,
+        );
+        self.menu_group(p, &TRAY_MODES, &p.tray_selection);
+    }
+
+    unsafe fn menu_group(&self, p: &Panel, group: &MenuGroup, selection: &MenuSelection) {
+        let y = group.y as f32;
         const HEIGHT: f32 = 32.;
-        let inner = HEIGHT - 2. * THEME_INSET as f32;
+        let inner = HEIGHT - 2. * SEGMENT_INSET as f32;
         let pill = |x: f32, width: f32, h: f32, color: u32| {
-            self.block(x, Y - h / 2., width, h, h / 2., color);
+            self.block(x, y - h / 2., width, h, h / 2., color);
         };
         pill(
-            THEME_EDGES[0] as f32,
-            (THEME_EDGES[3] - THEME_EDGES[0]) as f32,
+            group.edges[0] as f32,
+            (group.edges[group.titles.len()] - group.edges[0]) as f32,
             HEIGHT,
             self.palette.wash(13),
         );
-        pill(
-            p.theme_slide.value(),
-            p.theme_width.value(),
-            inner,
-            self.palette.selection,
-        );
-        for (i, title) in ["跟随系统", "浅色", "深色"].iter().enumerate() {
-            let (left, width) = theme_segment(i);
-            let t = p.row_fades.get(i + 2).map_or(0., Motion::value);
+        let (left, width) = selection.bounds();
+        pill(left, width, inner, self.palette.selection);
+        for (i, title) in group.titles.iter().enumerate() {
+            let (left, width) = group.segment(i);
+            let t = p.row_fades.get(i + group.first).map_or(0., Motion::value);
             pill(left, width, inner, self.palette.wash((t * 14.) as u32));
-            let selected = p.theme_labels[i].value();
-            self.label(
-                title,
-                left + width / 2.,
-                Y,
-                width,
-                12.,
-                false,
-                mix_color(self.palette.secondary, self.palette.text, selected),
-            );
+            let selected = selection.labels[i].value();
+            let color = mix_color(self.palette.secondary, self.palette.text, selected);
+            let center = left + width / 2.;
+            if let Some(mode) = group.icons.get(i) {
+                // Center a 14 px symbol, 5 px gap and two 12 px characters together.
+                let x = center - 14.5;
+                match mode {
+                    TrayDisplay::Icon => {
+                        icon::draw_sun(self.g, x, y, 0.78, 1.45, self.tint(color));
+                    }
+                    TrayDisplay::Number => icon::draw_hash(self.g, x, y, self.tint(color)),
+                }
+                self.label(title, center + 9.5, y, width - 19., 12., false, color);
+            } else {
+                self.label(title, center, y, width, 12., false, color);
+            }
         }
     }
 
@@ -934,18 +962,20 @@ impl Surface {
             let value = p.position.value();
             self.presets(p);
             self.slider(p, value);
+            let left = CONTENT_LEFT as f32;
+            let y = STEP_Y as f32;
+            icon::draw_sun(self.g, left + 12., y, 1.2, 2., self.tint(self.palette.text));
             self.text(
-                &format!("{}%", value.round() as i32),
-                CONTENT_LEFT as f32,
-                STEP_Y as f32,
-                86.,
+                &(value.round() as i32).to_string(),
+                left + 26.,
+                y,
+                60.,
                 23.,
                 true,
                 self.palette.text,
                 gd::StringAlignmentNear,
             );
             let cx = STEP_DIVIDER as f32;
-            let y = STEP_Y as f32;
             let h = STEP_HEIGHT as f32;
             self.block(
                 cx - STEP_WIDTH as f32,

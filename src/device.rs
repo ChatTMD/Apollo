@@ -265,6 +265,7 @@ fn scan() -> (HashMap<String, Monitor>, Vec<Screen>) {
 #[derive(Debug)]
 pub(super) enum Command {
     Scan(u64),
+    ReadLevel(u64, String),
     Write {
         generation: u64,
         id: String,
@@ -284,6 +285,7 @@ impl Command {
 #[derive(Debug)]
 pub(super) enum Reply {
     Found(u64, Vec<Screen>),
+    Level(u64, String, Option<i32>),
     Written {
         generation: u64,
         id: String,
@@ -440,6 +442,17 @@ fn run(window: isize, inbox: Receiver<Command>, out: Sender<Reply>) {
                 restore = false;
                 monitors = found;
                 Reply::Found(seq, labels)
+            }
+            Command::ReadLevel(seq, id) => {
+                let level = monitors
+                    .get_mut(&id)
+                    .filter(|_| generation == seq)
+                    .and_then(|monitor| {
+                        let (_, value) = Monitor::read(monitor.handle.0, monitor.vcp)?;
+                        monitor.level = value;
+                        Some(value)
+                    });
+                Reply::Level(seq, id, level)
             }
             Command::Write {
                 generation: seq,

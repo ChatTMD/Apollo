@@ -1,6 +1,10 @@
 //! 计算亮度和界面动画的过渡值，支持动画中途调整目标。
 use std::time::Instant;
 
+pub(super) fn smoothstep(t: f32) -> f32 {
+    t * t * (3. - 2. * t)
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Motion {
     from: f32,
@@ -59,7 +63,7 @@ impl Motion {
 
     fn sample(&self, t: f32) -> f32 {
         let ease = if self.smooth {
-            t * t * (3. - 2. * t)
+            smoothstep(t)
         } else {
             1. - (1. - t).powi(3)
         };

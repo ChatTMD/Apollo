@@ -10,8 +10,9 @@ mod rates;
 mod settings;
 mod tray;
 mod update;
-use motion::Motion;
-use settings::Theme;
+use icon::TrayContent;
+use motion::{smoothstep, Motion};
+use settings::{Theme, TrayDisplay};
 use tray::*;
 
 use device::{Command, Reply, Worker};
@@ -19,6 +20,7 @@ use std::{
     cell::RefCell,
     mem::size_of,
     ptr::{null, null_mut},
+    time::Instant,
 };
 use windows_sys::{
     core::{w, GUID},
@@ -110,19 +112,132 @@ const BLUR: usize = 3;
 const COUNTDOWN: usize = 4;
 const RESCAN: usize = 5;
 const AUTO_REFRESH: usize = 6;
-const MENU_HEIGHT: i32 = 244;
-// Shared by painting and hit testing. The first label has two extra characters.
-const THEME_EDGES: [i32; 4] = [24, 100, 152, 204];
-const THEME_INSET: i32 = 3;
+const MENU_HEIGHT: i32 = 312;
+const SEGMENT_INSET: i32 = 3;
+const MENU_UPDATE: usize = 7;
+const MENU_EXIT: usize = 8;
 
-fn theme_segment(index: usize) -> (f32, f32) {
-    let left = THEME_EDGES[index];
-    let right = THEME_EDGES[index + 1];
-    (
-        (left + THEME_INSET) as f32,
-        (right - left - 2 * THEME_INSET) as f32,
-    )
+struct MenuGroup {
+    first: usize,
+    y: i32,
+    edges: &'static [i32],
+    titles: &'static [&'static str],
+    icons: &'static [TrayDisplay],
 }
+
+const THEMES: MenuGroup = MenuGroup {
+    first: 2,
+    y: 121,
+    edges: &[24, 100, 152, 204],
+    titles: &["跟随系统", "浅色", "深色"],
+    icons: &[],
+};
+const TRAY_MODES: MenuGroup = MenuGroup {
+    first: 5,
+    y: 189,
+    edges: &[24, 114, 204],
+    titles: &["图标", "数值"],
+    icons: &TrayDisplay::OPTIONS,
+};
+
+impl MenuGroup {
+    fn segment(&self, index: usize) -> (f32, f32) {
+        let left = self.edges[index];
+        let right = self.edges[index + 1];
+        (
+            (left + SEGMENT_INSET) as f32,
+            (right - left - 2 * SEGMENT_INSET) as f32,
+        )
+    }
+
+    fn hit(&self, x: i32) -> Hit {
+        self.edges
+            .windows(2)
+            .position(|pair| (pair[0]..pair[1]).contains(&x))
+            .map_or(Hit::None, |i| Hit::MenuItem(self.first + i))
+    }
+}
+
+#[derive(Default)]
+struct MenuSelection {
+    from: (f32, f32),
+    target: (f32, f32),
+    started: Option<Instant>,
+    labels: Vec<Motion>,
+}
+
+impl MenuSelection {
+    const SLIDE_MS: f32 = 210.;
+    const REBOUND_MS: f32 = 310.;
+    const SETTLE_MS: f32 = 390.;
+
+    fn position(&mut self, group: &MenuGroup, selected: usize, animate: bool) {
+        let target = group.segment(selected);
+        if animate && target == self.target {
+            return;
+        }
+        // On reversal, start from the currently stretched outline.
+        let animate = animate && !self.labels.is_empty();
+        self.from = if animate { self.bounds() } else { target };
+        self.target = target;
+        self.started = animate.then(Instant::now);
+        self.labels.resize(group.titles.len(), Motion::default());
+        for (i, motion) in self.labels.iter_mut().enumerate() {
+            let target = if selected == i { 1. } else { 0. };
+            if animate {
+                motion.smooth_to(target, Self::SLIDE_MS);
+            } else {
+                motion.snap(target);
+            }
+        }
+    }
+
+    fn elapsed_ms(&self) -> f32 {
+        self.started.map_or(Self::SETTLE_MS, |start| {
+            start.elapsed().as_secs_f32() * 1000.
+        })
+    }
+
+    fn bounds(&self) -> (f32, f32) {
+        self.sample(self.elapsed_ms())
+    }
+
+    fn sample(&self, ms: f32) -> (f32, f32) {
+        if ms >= Self::SETTLE_MS {
+            return self.target;
+        }
+        let (x, w) = self.from;
+        let (end_x, end_w) = self.target;
+        let t = (ms / Self::SLIDE_MS).min(1.);
+        let slide = smoothstep(t);
+        let distance = (end_x - x + (end_w - w) / 2.).abs();
+        // Stretch in transit, then compress and rebound once around the
+        // stationary target center. Leave room inside the track at both ends.
+        const SQUASH: f32 = 0.34;
+        const REBOUND: f32 = 0.12;
+        let pulse = if t < 0.5 {
+            smoothstep(t * 2.)
+        } else if t < 1. {
+            1. - (1. + SQUASH) * smoothstep(t * 2. - 1.)
+        } else if ms < Self::REBOUND_MS {
+            let recovery = (ms - Self::SLIDE_MS) / (Self::REBOUND_MS - Self::SLIDE_MS);
+            -SQUASH + (SQUASH + REBOUND) * smoothstep(recovery)
+        } else {
+            let settle = (ms - Self::REBOUND_MS) / (Self::SETTLE_MS - Self::REBOUND_MS);
+            REBOUND * (1. - smoothstep(settle))
+        };
+        let extra = (distance * 0.29).min(21.) * pulse;
+        (
+            x + (end_x - x) * slide - extra / 2.,
+            w + (end_w - w) * slide + extra,
+        )
+    }
+
+    fn moving(&self) -> bool {
+        self.elapsed_ms() < Self::SETTLE_MS
+    }
+}
+
 const RATE_ROWS: usize = 6;
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Page {
@@ -190,11 +305,13 @@ struct Panel {
     hover_fade: [Motion; BUTTONS.len()],
     surface: Option<paint::Surface>,
     light_taskbar: bool,
+    last_tray_content: TrayContent,
+    tray_display: TrayDisplay,
+    tray_selection: MenuSelection,
+    tray_read_pending: bool,
     theme: Theme,
     theme_mix: Motion,
-    theme_labels: [Motion; Theme::OPTIONS.len()],
-    theme_slide: Motion,
-    theme_width: Motion,
+    theme_selection: MenuSelection,
     dirty: bool,
     taskbar: u32,
     version4: bool,
@@ -213,6 +330,13 @@ struct Panel {
 }
 
 impl Panel {
+    fn current_level(&self) -> Option<u8> {
+        self.screens
+            .get(self.index)
+            .filter(|screen| screen.adjustable)
+            .map(|screen| screen.value.clamp(0, 100) as u8)
+    }
+
     fn px(&self, v: i32) -> i32 {
         (v * self.dpi + 48) / 96
     }
@@ -230,31 +354,16 @@ impl Panel {
         true
     }
 
-    fn position_theme(&mut self, animate: bool) {
-        let (left, width) = theme_segment(self.theme as usize);
-        let labels = self
-            .theme_labels
-            .iter_mut()
-            .zip(Theme::OPTIONS)
-            .map(|(motion, theme)| (motion, if self.theme == theme { 1. } else { 0. }));
-        for (motion, target) in [
-            (&mut self.theme_slide, left),
-            (&mut self.theme_width, width),
-        ]
-        .into_iter()
-        .chain(labels)
-        {
-            if animate {
-                motion.smooth_to(target, 210.);
-            } else {
-                motion.snap(target);
-            }
+    fn tray_content(&self) -> TrayContent {
+        match self.tray_display {
+            TrayDisplay::Icon => TrayContent::Sun,
+            TrayDisplay::Number => TrayContent::Number(self.current_level()),
         }
     }
 
     fn rows(&self) -> usize {
         match self.page {
-            Page::Menu => 7,
+            Page::Menu => MENU_EXIT + 1,
             Page::Rates => self
                 .screens
                 .get(self.index)
@@ -313,12 +422,10 @@ impl Panel {
             return match y {
                 21..=60 => Hit::MenuItem(0),
                 61..=100 => Hit::MenuItem(1),
-                101..=140 => THEME_EDGES
-                    .windows(2)
-                    .position(|pair| (pair[0]..pair[1]).contains(&x))
-                    .map_or(Hit::None, |i| Hit::MenuItem(2 + i)),
-                141..=180 => Hit::MenuItem(5),
-                181..=220 => Hit::MenuItem(6),
+                101..=140 => THEMES.hit(x),
+                169..=208 => TRAY_MODES.hit(x),
+                209..=248 => Hit::MenuItem(MENU_UPDATE),
+                249..=288 => Hit::MenuItem(MENU_EXIT),
                 _ => Hit::None,
             };
         }
@@ -408,14 +515,35 @@ impl Panel {
     }
 
     fn can_refresh(&self) -> bool {
-        self.shown
-            && self.page == Page::Main
-            && !self.loading
-            && !self.changing_mode
-            && self.trial.is_none()
-            && self.pressed == Hit::None
-            && !self.dropdown.moving()
-            && self.screens.iter().all(|s| s.revision == 0)
+        if self.loading
+            || self.changing_mode
+            || self.trial.is_some()
+            || self.screens.iter().any(|s| s.revision != 0)
+        {
+            return false;
+        }
+        if !self.shown || self.page == Page::Menu {
+            return self.tray_display == TrayDisplay::Number
+                && !self.tray_read_pending
+                && self.current_level().is_some();
+        }
+        self.page == Page::Main && self.pressed == Hit::None && !self.dropdown.moving()
+    }
+
+    fn refresh_brightness(&mut self) {
+        if !self.can_refresh() {
+            return;
+        }
+        if self.shown && self.page == Page::Main {
+            self.scan();
+        } else {
+            // Only the selected monitor needs a read when the tray shows a number.
+            let read = Command::ReadLevel(self.generation, self.screens[self.index].id.clone());
+            self.tray_read_pending = self
+                .worker
+                .as_ref()
+                .is_some_and(|w| w.tx.send(read).is_ok());
+        }
     }
 
     fn scan(&mut self) {
@@ -480,6 +608,19 @@ impl Panel {
                             self.reset();
                         }
                         self.snap_position();
+                    }
+                }
+                Reply::Level(generation, id, level) => {
+                    self.tray_read_pending = false;
+                    if generation != self.generation || (self.shown && self.page != Page::Menu) {
+                        continue;
+                    }
+                    if let (Some(screen), Some(value)) = (self.screens.get_mut(self.index), level) {
+                        if screen.id == id && screen.revision == 0 && screen.value != value {
+                            screen.value = value;
+                            screen.confirmed = value;
+                            self.snap_position();
+                        }
                     }
                 }
                 Reply::Written {
@@ -596,9 +737,8 @@ impl Panel {
             || self.hover_fade.iter().any(Motion::moving)
             || self.startup_switch.moving()
             || self.theme_mix.moving()
-            || self.theme_labels.iter().any(Motion::moving)
-            || self.theme_slide.moving()
-            || self.theme_width.moving()
+            || self.theme_selection.moving()
+            || self.tray_selection.moving()
             || self.dropdown.moving()
             || self.rate_hover.moving()
             || self.preset_hover.iter().any(Motion::moving)
@@ -738,13 +878,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 SetTimer(hwnd, RESCAN, 250, None);
             }
         }
-        WM_TIMER if wp == AUTO_REFRESH => {
-            state(|s| {
-                if s.can_refresh() {
-                    s.scan();
-                }
-            });
-        }
+        WM_TIMER if wp == AUTO_REFRESH => state(Panel::refresh_brightness),
         WM_TIMER if wp == AUTO_UPDATE => state(|s| s.updater.start(hwnd as usize, false)),
         UPDATE_RESULT => {
             if let Some(bytes) = state(|s| s.updater.finish(wp != 0)) {
@@ -898,12 +1032,12 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     VK_ESCAPE if state(|s| s.page == Page::Rates) => state(|s| s.page = Page::Main),
                     VK_ESCAPE => hide(hwnd),
                     VK_LEFT
-                        if state(|s| s.page == Page::Menu && (3..=4).contains(&s.highlight)) =>
+                        if state(|s| s.page == Page::Menu && matches!(s.highlight, 3 | 4 | 6)) =>
                     {
                         state(|s| s.select_row(-1))
                     }
                     VK_RIGHT
-                        if state(|s| s.page == Page::Menu && (2..=3).contains(&s.highlight)) =>
+                        if state(|s| s.page == Page::Menu && matches!(s.highlight, 2 | 3 | 5)) =>
                     {
                         state(|s| s.select_row(1))
                     }
@@ -947,7 +1081,7 @@ unsafe fn dispatch(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             redraw(hwnd);
         }
         _ if msg >= 0xc000 && msg == state(|s| s.taskbar) => {
-            register_icon(hwnd, false);
+            register_icon(hwnd, false, settings::light_taskbar());
         }
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
@@ -1087,10 +1221,12 @@ mod tests {
         }
         assert_eq!(p.hit(110, 121), Hit::MenuItem(3));
         assert_eq!(p.hit(165, 121), Hit::MenuItem(4));
-        assert_eq!(p.hit(110, 161), Hit::MenuItem(5));
-        assert_eq!(p.hit(110, 201), Hit::MenuItem(6));
-        assert_eq!(p.hit(110, 221), Hit::None);
-        assert_eq!(p.hit(110, 182), Hit::MenuItem(6));
+        assert_eq!(p.hit(110, 161), Hit::None);
+        assert_eq!(p.hit(110, 189), Hit::MenuItem(5));
+        assert_eq!(p.hit(114, 189), Hit::MenuItem(6));
+        assert_eq!(p.hit(110, 229), Hit::MenuItem(MENU_UPDATE));
+        assert_eq!(p.hit(110, 269), Hit::MenuItem(MENU_EXIT));
+        assert_eq!(p.hit(110, 289), Hit::None);
         p.page = Page::Main;
         let mut screen = sample("27B30H", 65);
         screen.adjustable = false;
@@ -1187,24 +1323,73 @@ mod tests {
     }
 
     #[test]
-    fn theme_pills_match_their_click_targets() {
-        let mut p = Panel {
+    fn menu_pills_match_their_click_targets() {
+        let p = Panel {
             page: Page::Menu,
             ..Default::default()
         };
-        for (i, theme) in Theme::OPTIONS.into_iter().enumerate() {
-            p.theme = theme;
-            p.position_theme(false);
-            let left = p.theme_slide.value() as i32;
-            let right = left + p.theme_width.value() as i32;
-            assert_eq!(left - THEME_EDGES[i], THEME_INSET);
-            assert_eq!(THEME_EDGES[i + 1] - right, THEME_INSET);
-            for x in THEME_EDGES[i]..THEME_EDGES[i + 1] {
-                assert_eq!(p.hit(x, 121), Hit::MenuItem(2 + i));
+        for group in [&THEMES, &TRAY_MODES] {
+            let mut selection = MenuSelection::default();
+            for i in 0..group.titles.len() {
+                selection.position(group, i, false);
+                assert!(!selection.moving());
+                let (x, width) = selection.bounds();
+                let left = x as i32;
+                let right = (x + width) as i32;
+                assert_eq!(left - group.edges[i], SEGMENT_INSET);
+                assert_eq!(group.edges[i + 1] - right, SEGMENT_INSET);
+                for x in group.edges[i]..group.edges[i + 1] {
+                    assert_eq!(p.hit(x, group.y), Hit::MenuItem(group.first + i));
+                }
             }
         }
-        assert!(theme_segment(0).1 > theme_segment(1).1);
-        assert_eq!(theme_segment(1).1, theme_segment(2).1);
+        assert!(THEMES.segment(0).1 > THEMES.segment(1).1);
+        assert_eq!(THEMES.segment(1).1, THEMES.segment(2).1);
+        assert_eq!(TRAY_MODES.segment(0).1, TRAY_MODES.segment(1).1);
+    }
+
+    #[test]
+    fn menu_selection_stretches_and_settles_inside_both_tracks() {
+        for group in [&THEMES, &TRAY_MODES] {
+            for from in 0..group.titles.len() {
+                for to in 0..group.titles.len() {
+                    let mut selection = MenuSelection::default();
+                    selection.position(group, from, false);
+                    selection.position(group, to, true);
+                    if from == to {
+                        assert!(!selection.moving());
+                        continue;
+                    }
+                    let start = group.segment(from);
+                    let end = group.segment(to);
+                    let center = |(x, width): (f32, f32)| x + width / 2.;
+                    assert_eq!(selection.sample(0.), start);
+                    let middle = selection.sample(MenuSelection::SLIDE_MS / 2.);
+                    let stretch = middle.1 - (start.1 + end.1) / 2.;
+                    assert!((15.0..=21.0).contains(&stretch));
+                    let arrival = selection.sample(MenuSelection::SLIDE_MS);
+                    assert!((5.0..=7.2).contains(&(end.1 - arrival.1)));
+                    assert!((center(arrival) - center(end)).abs() < 0.001);
+                    let rebound = selection.sample(MenuSelection::REBOUND_MS);
+                    assert!((1.8..=2.6).contains(&(rebound.1 - end.1)));
+                    for ms in 0..=MenuSelection::SETTLE_MS as u32 {
+                        let (x, width) = selection.sample(ms as f32);
+                        let inset = if (ms as f32) < MenuSelection::SLIDE_MS {
+                            SEGMENT_INSET as f32
+                        } else {
+                            assert!((center((x, width)) - center(end)).abs() < 0.001);
+                            1.7
+                        };
+                        assert!(x >= group.edges[0] as f32 + inset - 0.001);
+                        assert!(x + width <= *group.edges.last().unwrap() as f32 - inset + 0.001);
+                    }
+                    assert_eq!(selection.sample(MenuSelection::SETTLE_MS), end);
+                    selection.position(group, to, false);
+                    assert_eq!(selection.bounds(), end);
+                    assert!(!selection.moving());
+                }
+            }
+        }
     }
 
     #[test]
@@ -1216,12 +1401,50 @@ mod tests {
         assert_eq!(BUTTONS[2].2, BUTTONS[3].2);
     }
     #[test]
+    fn tray_reads_only_the_selected_display_and_rejects_stale_results() {
+        use std::sync::mpsc;
+        let (tx, commands) = mpsc::channel();
+        let (results, rx) = mpsc::channel();
+        let mut p = Panel {
+            screens: vec![sample("A", 80), sample("B", 40)],
+            worker: Some(Worker { tx, rx }),
+            ..Default::default()
+        };
+        p.action(Hit::Next);
+        assert_eq!(p.tray_content(), TrayContent::Sun);
+        assert!(!p.can_refresh());
+        p.shown = true;
+        p.page = Page::Menu;
+        p.tray_display = TrayDisplay::Number;
+        assert_eq!(p.tray_content(), TrayContent::Number(Some(40)));
+        p.refresh_brightness();
+        assert!(matches!(commands.try_recv(), Ok(Command::ReadLevel(0, id)) if id == "B"));
+        assert!(!p.can_refresh());
+        results.send(Reply::Level(0, "B".into(), Some(0))).unwrap();
+        p.receive();
+        assert_eq!(p.current_level(), Some(0));
+        assert_eq!(p.position.value(), 0.);
+        p.shown = false;
+        assert_eq!(p.tray_content(), TrayContent::Number(Some(0)));
+        p.refresh_brightness();
+        p.scan();
+        results.send(Reply::Level(0, "B".into(), Some(99))).unwrap();
+        p.receive();
+        assert_eq!(p.current_level(), Some(0));
+        p.screens[1].adjustable = false;
+        assert_eq!(p.tray_content(), TrayContent::Number(None));
+        p.tray_display = TrayDisplay::Icon;
+        assert_eq!(p.tray_content(), TrayContent::Sun);
+    }
+
+    #[test]
     fn automatic_refresh_waits_for_idle_controls() {
         let mut p = Panel {
+            tray_display: TrayDisplay::Number,
             screens: vec![sample("27B30H", 42)],
             ..Default::default()
         };
-        assert!(!p.can_refresh());
+        assert!(p.can_refresh());
         p.shown = true;
         assert!(p.can_refresh());
         p.pressed = Hit::Track;

@@ -1,4 +1,4 @@
-//! 在当前用户的注册表中管理开机启动、主题和各显示器的亮度记录。
+//! 在当前用户的注册表中管理开机启动、显示偏好和各显示器的亮度记录。
 use std::{os::windows::ffi::OsStrExt, ptr::null_mut};
 use windows_sys::{
     core::{w, PCWSTR},
@@ -7,6 +7,7 @@ use windows_sys::{
 
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const LEVELS: PCWSTR = w!("Software\\Apollo\\Brightness");
+const PREFERENCES: PCWSTR = w!("Software\\Apollo");
 
 fn command() -> Option<Vec<u16>> {
     let path = std::env::current_exe().ok()?;
@@ -147,26 +148,51 @@ pub fn light_taskbar() -> bool {
     dword(PERSONALIZE, w!("SystemUsesLightTheme")) == Some(1)
 }
 
+fn save_preference(name: PCWSTR, value: u32) -> bool {
+    unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            PREFERENCES,
+            name,
+            REG_DWORD,
+            (&raw const value).cast(),
+            4,
+        ) == ERROR_SUCCESS
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum TrayDisplay {
+    #[default]
+    Icon,
+    Number,
+}
+
+impl TrayDisplay {
+    pub const OPTIONS: [Self; 2] = [Self::Icon, Self::Number];
+
+    pub fn load() -> Self {
+        dword(PREFERENCES, w!("TrayDisplay"))
+            .and_then(|n| Self::OPTIONS.get(n as usize).copied())
+            .unwrap_or_default()
+    }
+
+    pub fn save(self) -> bool {
+        save_preference(w!("TrayDisplay"), self as u32)
+    }
+}
+
 impl Theme {
     pub const OPTIONS: [Self; 3] = [Self::System, Self::Light, Self::Dark];
     pub fn load() -> Self {
-        dword(w!("Software\\Apollo"), w!("Theme"))
+        dword(PREFERENCES, w!("Theme"))
             .or_else(|| dword(w!("Software\\Barrox"), w!("Theme")))
             .and_then(|n| Self::OPTIONS.get(n as usize).copied())
             .unwrap_or_default()
     }
     pub fn save(self) -> bool {
-        let value = self as u32;
-        unsafe {
-            RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                w!("Software\\Apollo"),
-                w!("Theme"),
-                REG_DWORD,
-                (&raw const value).cast(),
-                4,
-            ) == ERROR_SUCCESS
-        }
+        save_preference(w!("Theme"), self as u32)
     }
     pub fn light(self) -> bool {
         match self {

@@ -2,7 +2,7 @@
 name = "apollo"
 description = "Windows 系统托盘亮度与刷新率调节工具"
 repository = "https://github.com/ChatTMD/Apollo"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 publish = false
 

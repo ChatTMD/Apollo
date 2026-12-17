@@ -93,14 +93,16 @@ unsafe fn message_loop(stop_event: Option<HANDLE>) -> bool {
         s.taskbar = taskbar;
         s.updater.preview = cfg!(debug_assertions) || stop_event.is_some();
         s.theme = Theme::load();
+        s.tray_display = TrayDisplay::load();
         s.sync_theme();
     });
-    if !register_icon(hwnd, false) {
+    if !register_icon(hwnd, false, settings::light_taskbar()) {
         DestroyWindow(hwnd);
         return false;
     }
     // F5 uses the same tray-only startup as normal and login launches.
     state(Panel::scan);
+    SetTimer(hwnd, AUTO_REFRESH, 5000, None);
     if !cfg!(debug_assertions) && stop_event.is_none() {
         settings::migrate_startup();
         state(|s| s.updater.start(hwnd as usize, false));
@@ -158,7 +160,7 @@ fn identity(hwnd: HWND) -> NOTIFYICONDATAW {
     }
 }
 
-unsafe fn sun(light: bool) -> HICON {
+unsafe fn brightness_icon(light: bool, content: TrayContent) -> HICON {
     const SIDE: i32 = 32;
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
@@ -177,7 +179,7 @@ unsafe fn sun(light: bool) -> HICON {
     if color.is_null() {
         return null_mut();
     }
-    if !icon::paint_tray(bits.cast(), SIDE, light) {
+    if !icon::paint_tray(bits.cast(), SIDE, light, content) {
         DeleteObject(color);
         return null_mut();
     }
@@ -202,20 +204,20 @@ pub(super) unsafe fn unregister_icon(hwnd: HWND) {
     Shell_NotifyIconW(NIM_DELETE, &identity(hwnd));
 }
 
-pub(super) unsafe fn register_icon(hwnd: HWND, modify: bool) -> bool {
+pub(super) unsafe fn register_icon(hwnd: HWND, modify: bool, light: bool) -> bool {
     let mut data = identity(hwnd);
-    let light = settings::light_taskbar();
-    data.hIcon = sun(light);
+    let content = state(|s| s.tray_content());
+    data.hIcon = brightness_icon(light, content);
     if data.hIcon.is_null() {
         return false;
     }
     data.uFlags |= NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = TRAY;
-    for (slot, c) in data
-        .szTip
-        .iter_mut()
-        .zip("Apollo · 显示器亮度".encode_utf16())
-    {
+    let tip = match content {
+        TrayContent::Number(Some(value)) => format!("Apollo · 显示器亮度 {value}"),
+        _ => "Apollo · 显示器亮度".to_owned(),
+    };
+    for (slot, c) in data.szTip.iter_mut().zip(tip.encode_utf16()) {
         *slot = c;
     }
     let mut ok = modify && Shell_NotifyIconW(NIM_MODIFY, &data) != 0;
@@ -227,7 +229,10 @@ pub(super) unsafe fn register_icon(hwnd: HWND, modify: bool) -> bool {
         state(|s| s.version4 = v4);
     }
     if ok {
-        state(|s| s.light_taskbar = light);
+        state(|s| {
+            s.light_taskbar = light;
+            s.last_tray_content = content;
+        });
     }
     DestroyIcon(data.hIcon);
     ok
@@ -236,7 +241,7 @@ pub(super) unsafe fn register_icon(hwnd: HWND, modify: bool) -> bool {
 pub(super) unsafe fn update_theme(hwnd: HWND) {
     let light = settings::light_taskbar();
     if state(|s| s.window == hwnd && s.light_taskbar != light) {
-        register_icon(hwnd, true);
+        register_icon(hwnd, true, light);
     }
     if state(Panel::sync_theme) {
         redraw(hwnd);
@@ -409,7 +414,9 @@ unsafe fn show(hwnd: HWND, point: POINT, page: Page) {
         s.row_fades.clear();
         s.list_offset.snap(0.);
         if page == Page::Menu {
-            s.position_theme(false);
+            s.theme_selection.position(&THEMES, s.theme as usize, false);
+            s.tray_selection
+                .position(&TRAY_MODES, s.tray_display as usize, false);
             s.startup_switch
                 .snap(if settings::startup_enabled() { 1. } else { 0. });
         } else {
@@ -418,11 +425,6 @@ unsafe fn show(hwnd: HWND, point: POINT, page: Page) {
         s.shown = true;
         s.opacity.to(1., 180.);
     });
-    if page == Page::Main {
-        SetTimer(hwnd, AUTO_REFRESH, 5000, None);
-    } else {
-        KillTimer(hwnd, AUTO_REFRESH);
-    }
     redraw(hwnd);
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
@@ -503,18 +505,29 @@ pub(super) unsafe fn activate(hwnd: HWND, hit: Hit) {
             Err(msg) => s.notice = msg,
         }),
         Hit::MenuItem(i @ 2..=4) => state(|s| {
-            let theme = Theme::OPTIONS[i - 2];
+            let theme = Theme::OPTIONS[i - THEMES.first];
             s.theme = theme;
             s.sync_theme();
-            s.position_theme(true);
+            s.theme_selection.position(&THEMES, theme as usize, true);
             s.notice = if theme.save() {
                 ""
             } else {
                 "主题仅本次生效"
             };
         }),
-        Hit::MenuItem(5) => state(|s| s.updater.start(hwnd as usize, true)),
-        Hit::MenuItem(6) => {
+        Hit::MenuItem(i @ 5..=6) => state(|s| {
+            s.tray_display = TrayDisplay::OPTIONS[i - TRAY_MODES.first];
+            s.tray_selection
+                .position(&TRAY_MODES, s.tray_display as usize, true);
+            s.refresh_brightness();
+            s.notice = if s.tray_display.save() {
+                ""
+            } else {
+                "托盘设置仅本次生效"
+            };
+        }),
+        Hit::MenuItem(MENU_UPDATE) => state(|s| s.updater.start(hwnd as usize, true)),
+        Hit::MenuItem(MENU_EXIT) => {
             DestroyWindow(hwnd);
         }
         Hit::Rate | Hit::DismissRates => state(|s| {
@@ -559,7 +572,6 @@ pub(super) unsafe fn hide(hwnd: HWND) {
     finish_trial(hwnd, false);
     KillTimer(hwnd, BLUR);
     KillTimer(hwnd, HOLD);
-    KillTimer(hwnd, AUTO_REFRESH);
     state(|s| {
         s.shown = false;
         s.hover = Hit::None;
@@ -573,6 +585,12 @@ pub(super) unsafe fn hide(hwnd: HWND) {
 }
 
 pub(super) unsafe fn redraw(hwnd: HWND) {
+    // Discovery and write confirmation also arrive while the panel is hidden.
+    if let Some(light) = state(|s| {
+        (s.window == hwnd && s.tray_content() != s.last_tray_content).then_some(s.light_taskbar)
+    }) {
+        register_icon(hwnd, true, light);
+    }
     if state(|s| {
         if s.surface.is_none() {
             return false;
